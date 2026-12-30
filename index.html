@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#f5f4ef">
+  <meta name="description" content="用麦克风给小提琴、吉他等乐器调音，也可以测量任意单音的频率，查看五线谱和简谱。声音在本机处理。">
+  <title>听音 Tuner · 在线调音器</title>
+  <link rel="icon" href="./mark.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="./style.css">
+  <script type="module" src="./app.js"></script>
+</head>
+<body>
+  <header class="shell topbar">
+    <div class="brand"><img src="./mark.svg" width="40" height="40" alt=""><h1>听音</h1><span>TUNER</span></div>
+    <nav aria-label="偏好和帮助">
+      <button id="calibrate" class="nav-button" aria-label="调整 A4 标准音"><i data-icon="fork"></i><span>A4 = <b id="standard">440</b> Hz</span><i data-icon="down"></i></button>
+      <button id="display" class="nav-button" aria-label="显示设置"><i data-icon="sliders"></i><span>显示设置</span></button>
+      <button id="help" class="icon-button" aria-label="使用帮助" title="使用帮助"><i data-icon="help"></i></button>
+    </nav>
+  </header>
+  <main class="shell grid">
+    <section id="tuner" class="card" aria-label="实时调音器">
+      <div class="row tuner-header">
+        <div class="status"><span id="led"></span><span id="state" role="status">麦克风未开启</span></div>
+        <button class="text-button" id="history"><i data-icon="history"></i>测音记录</button>
+      </div>
+      <div class="dial">
+        <svg id="gauge" viewBox="0 0 640 320" aria-hidden="true"></svg>
+        <div class="reading">
+          <div id="note"></div>
+          <div class="frequency"><span id="hz"></span> <span class="unit">Hz</span></div>
+          <div id="deviation"></div>
+        </div>
+        <div class="flat"><b>♭</b>偏低</div>
+        <div class="sharp">偏高<b>♯</b></div>
+      </div>
+      <div class="actions">
+        <button id="mic" class="pill primary"><i data-icon="mic"></i><span>开启麦克风</span></button>
+        <button id="play" class="pill secondary"><i data-icon="volume"></i><span>播放参考音</span></button>
+      </div>
+    </section>
+    <section class="card" id="presets" aria-label="调音预设">
+      <div class="row preset-header">
+        <button id="instrument" aria-haspopup="dialog"><span>小提琴</span><i data-icon="down"></i></button>
+        <label class="switch-label"><span id="auto-text">自动选弦</span><input id="auto" type="checkbox" role="switch" checked></label>
+      </div>
+      <div id="strings-panel">
+        <div id="headstock" aria-hidden="true"></div>
+        <div id="strings"></div>
+      </div>
+      <div id="chromatic" hidden>
+        <div class="row"><span>参考音</span><div class="stepper"><button id="lower" aria-label="降低一个八度"><i data-icon="minus"></i></button><span id="octave"></span><button id="higher" aria-label="升高一个八度"><i data-icon="plus"></i></button></div></div>
+        <div id="notes"></div>
+        <p>弹响尺子或其他物品，音高稳定后可在「测音记录」里标记位置。</p>
+      </div>
+    </section>
+    <section id="staff-card" class="card notation">
+      <div class="row">
+        <h2>五线谱</h2>
+        <label class="select"><select id="clef" aria-label="谱号"><option value="treble">高音谱号</option><option value="alto">中音谱号</option><option value="bass">低音谱号</option></select><i data-icon="down"></i></label>
+      </div>
+      <div id="staff" role="img"></div>
+    </section>
+    <section id="degree-card" class="card notation">
+      <div class="row">
+        <h2>简谱</h2>
+        <label class="select"><select id="key" aria-label="简谱调号"></select><i data-icon="down"></i></label>
+      </div>
+      <div id="scale"></div>
+    </section>
+  </main>
+  <footer class="shell row">
+    <span><i data-icon="lock"></i>音频仅在本机处理</span>
+    <a href="https://github.com/Xuan-BOMS/tuner" target="_blank" rel="noopener noreferrer"><i data-icon="github"></i>GitHub</a>
+  </footer>
+
+  <dialog id="modal" aria-labelledby="title">
+    <div class="row modal-header"><h2 id="title"></h2><button id="close" class="icon-button" aria-label="关闭"><i data-icon="close"></i></button></div>
+    <section id="options" hidden>
+      <label class="row">五线谱<input type="checkbox" role="switch" id="show-staff"></label>
+      <label class="row">简谱<input type="checkbox" role="switch" id="show-degree"></label>
+      <p>谱面会跟随实测音高。未拾音时，显示所选参考音。</p>
+    </section>
+    <section id="tuning" hidden>
+      <p>设置 A4 的频率，所有参考音将按十二平均律调整。</p>
+      <div class="stepper"><button id="minus" aria-label="降低 1 Hz"><i data-icon="minus"></i></button><output id="cal-value"></output><button id="plus" aria-label="升高 1 Hz"><i data-icon="plus"></i></button></div>
+      <input type="range" id="range" aria-label="标准音频率" min="415" max="466">
+      <div class="row limits"><span>415 Hz</span><button class="text-button accent" id="reset">恢复 440 Hz</button><span>466 Hz</span></div>
+    </section>
+    <section id="instruments" hidden></section>
+    <section id="records" hidden>
+      <form id="save-form">
+        <p id="snapshot"></p>
+        <div class="save-row"><input id="label" aria-label="位置或名称" type="text" maxlength="36" autocomplete="off" placeholder="位置或名称，如尺子 12 cm"><button id="save" class="primary pill">保存</button></div>
+      </form>
+      <div id="log"></div>
+      <p>记录保存在此浏览器中，最多保留最近 100 条。</p>
+    </section>
+    <section id="guide" hidden>
+      <h3>给小提琴调音</h3>
+      <p>点击「开启麦克风」并允许浏览器使用麦克风。一次只拉或拨一根空弦。指针偏左时音偏低，偏右时音偏高，进入绿色区域表示音准在 ±3 音分内。</p>
+      <p>自动选弦会跟随最近的空弦。也可点选弦锁定目标，再点「播放参考音」听 3 秒标准音。播放时暂停测音。相差较大时先确认弦号与八度，避免过度拧紧。</p>
+      <h3>给尺子测音</h3>
+      <p>点乐器名切换到「自由测音」。压住尺子一端，轻弹悬空端。停止发声后保留上次读数。点「测音记录」保存读数并标注长度。杂音或多个音同时响会影响结果。</p>
+      <h3>怎么看谱面</h3>
+      <p>五线谱显示实际音高，可选高、中、低音谱号。8va / 8vb 表示高 / 低一个八度，15 和 22 分别表示两个和三个八度。简谱以所选调的第 4 组主音为 1，默认 1 = C4。上、下方每个点分别升、降一个八度。</p>
+      <p>100 音分等于一个半音。测音范围约 25–4500 Hz，实际取决于麦克风和环境。未开启麦克风时显示参考音。</p>
+    </section>
+  </dialog>
+  <div id="notice" role="alert" hidden></div>
+</body>
+</html>
