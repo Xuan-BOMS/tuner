@@ -23,8 +23,8 @@ export function makeDetector(sampleRate) {
       const x = signal[i] -= mean
       energy[i + 1] = energy[i] + x * x
     }
-    const rms = Math.sqrt(energy[length] / length)
-    if (rms < 0.002) return null
+    const frame = { hz: null, rms: Math.sqrt(energy[length] / length) }
+    if (frame.rms < 0.002) return frame
 
     let best = 0
     let first = 0
@@ -36,45 +36,70 @@ export function makeDetector(sampleRate) {
       if (!first && value <= 0) first = Math.max(minLag, lag + 1)
       if (first && lag >= first && value > best) best = value
     }
-    if (best < 0.72) return null
+    if (best < 0.72) return frame
     const threshold = Math.max(0.70, best * 0.925)
     for (let i = first; i < maxLag; i++) {
       const a = score[i - 1], b = score[i], c = score[i + 1]
       if (b < a || b <= c) continue
       const delta = (a - c) / (2 * (a - 2 * b + c))
       if (b + 0.25 * (c - a) * delta < threshold) continue
-      // Refine short periods over several cycles to reduce high-frequency rounding error.
-      const cycles = Math.max(1, Math.floor(96 / i))
+      // Check longer lags to reduce the influence of other, weaker tones.
+      const cycles = Math.min(16, Math.floor(rate * 0.02 / i))
       let period = i + delta
-      if (cycles > 1) {
-        const j = Math.round(period * cycles)
+      for (let n = 2; n <= cycles; n++) {
+        let j = Math.round(period * n)
+        if (score[j - 1] > score[j]) j--
+        else if (score[j + 1] > score[j]) j++
         const x = score[j - 1], y = score[j], z = score[j + 1]
-        if (y >= x && y > z && y > 0.65) period = (j + (x - z) / (2 * (x - 2 * y + z))) / cycles
+        if (y >= x && y > z && y > 0.7) period = (j + (x - z) / (2 * (x - 2 * y + z))) / n
       }
       const hz = rate / period
-      return hz >= 24.95 && hz <= 4505 ? hz : null
+      if (hz >= 24.95 && hz <= 4505) frame.hz = hz
+      break
     }
-    return null
+    return frame
   }
 }
 
-export function smoother() {
-  let last = 0, recent = [], stable
-  return (hz, time) => {
-    if (time - last > 180) {
-      recent = []
+const distance = (a, b) => Math.abs(1200 * Math.log2(a / b))
+
+export function smoother(quick = false) {
+  let peak = 0, valley = 0, lastFrame = -Infinity, lastUpdate = -Infinity
+  let stable = null
+  const recent = []
+  return ({ hz, rms }, time) => {
+    // Ignore a fading note's residual sound until another attack.
+    const attack = valley < peak * 0.4 && rms > Math.max(0.002, valley * 1.8)
+    if (attack || time - lastFrame > 180) {
+      peak = valley = 0
+      recent.length = 0
       stable = null
     }
-    last = time
+    lastFrame = time
+    if (rms < valley) valley = rms
+    if (!hz || rms < peak * 0.15) {
+      recent.length = 0
+      return null
+    }
+    if (rms >= peak) peak = valley = rms
+    // Require a cluster before locking, especially for possible subharmonics.
+    if (recent.length && distance(hz, recent[0]) > 28) recent.length = 0
     recent.push(hz)
     if (recent.length > 5) recent.shift()
-    // Wait a full analysis window before accepting a possible subharmonic.
-    if (stable && Math.abs(hz / stable - 1) > 0.04) {
-      const required = hz < stable * 0.6 ? 5 : 3
-      if (recent.filter(f => Math.abs(f / hz - 1) < 0.04).length < required) return stable
+    const jump = !stable || distance(hz, stable) > 28
+    if (jump) {
+      const required = stable && hz < stable * 0.6 ? 5 : quick ? 2 : 3
+      // A different note during a pronounced decay is usually a partial or background sound.
+      if (recent.length < required || (stable && rms < peak * 0.55)) return null
     }
-    const close = recent.filter(f => Math.abs(f / hz - 1) < 0.012)
-    stable = close.reduce((sum, f) => sum + f, 0) / close.length
+    const values = recent.slice(-3).sort((a, b) => a - b)
+    const reading = values.length === 3 ? values[1] : (values[0] + values.at(-1)) / 2
+    if (jump) stable = reading
+    else {
+      const response = quick || distance(reading, stable) > 10 ? 70 : 145
+      stable += (reading - stable) * (1 - Math.exp(-(time - lastUpdate) / response))
+    }
+    lastUpdate = time
     return stable
   }
 }

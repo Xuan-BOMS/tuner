@@ -2,6 +2,7 @@ import { instruments, keys, notes, pitch, frequency, closest, noteName, octave, 
 import { headstock } from './instruments.js'
 import { icon, formattedNote, dial, drawStaff, drawDegree } from './graphics.js'
 import { startInput, stopInput, playTone, stopTone } from './audio.js'
+import { smoother } from './pitch.js'
 
 const $ = id => document.getElementById(id)
 const defaults = { instrument: 'violin', a4: 440, key: 0, clef: 'treble', staff: true, degree: true }
@@ -18,8 +19,10 @@ const settings = { ...defaults, ...read('tingyin-settings', {}) }
 const records = read('tingyin-records', [])
 const saveSettings = () => write('tingyin-settings', settings)
 const preset = () => instruments[settings.instrument]
+const displayedNote = value => !preset().strings && $('auto').checked ? target : Math.round(value)
 let target, measurement, snapshot, lastHeard, lastDrawing, noticeTimer
 let listening = false, playing = false, held = false
+let trackPitch
 
 function notify(message) {
   clearTimeout(noticeTimer)
@@ -37,7 +40,7 @@ function openDialog(id, title) {
 function drawReading() {
   const live = measurement != null && !playing
   const value = live ? pitch(measurement, settings.a4) : target
-  const midi = Math.round(value)
+  const midi = displayedNote(value)
   const cents = (value - target) * 100
   const centered = Math.abs(cents) <= 3
   const hz = live ? measurement : frequency(target, settings.a4)
@@ -72,20 +75,23 @@ function drawReading() {
   }
 }
 
-function receive(hz, now) {
+function receive(frame, now) {
+  const hz = trackPitch(frame, now)
   if (hz) {
+    const previous = measurement && now - lastHeard < 300 ? target : null
     lastHeard = now
     held = false
     measurement = hz
-    if ($('auto').checked) target = closest(pitch(hz, settings.a4), preset().strings)
+    if ($('auto').checked) target = closest(pitch(hz, settings.a4), preset().strings, previous)
     drawReading()
-  } else if (measurement && !held && now - lastHeard > 500) {
+  } else if (measurement && !held && now - lastHeard > 300) {
     held = true
     drawReading()
   }
 }
 
 function resetReading() {
+  trackPitch = smoother(!preset().strings)
   held = false
   measurement = null
   stopPlayback()
@@ -274,7 +280,7 @@ function drawLog() {
 }
 
 $('history').onclick = () => {
-  snapshot = !playing && measurement ? { hz: measurement, midi: Math.round(pitch(measurement, settings.a4)) } : null
+  snapshot = !playing && measurement ? { hz: measurement, midi: displayedNote(pitch(measurement, settings.a4)) } : null
   $('snapshot').textContent = snapshot ? `本次读数   ${noteName(snapshot.midi)}  ·  ${snapshot.hz.toFixed(2)} Hz`
     : '开启麦克风，测到音高后再打开这里，即可保存当次读数。'
   $('save').disabled = $('label').disabled = !snapshot

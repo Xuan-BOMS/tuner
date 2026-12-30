@@ -1,4 +1,4 @@
-import { makeDetector, smoother } from './pitch.js'
+import { makeDetector } from './pitch.js'
 
 let context, stream, timer, source, playing
 let mutedUntil = 0
@@ -27,15 +27,13 @@ export async function startInput(onPitch, onEnd) {
   analyser.fftSize = Math.min(32768, 2 ** Math.ceil(Math.log2(context.sampleRate * 0.11)))
   const buffer = new Float32Array(analyser.fftSize)
   const detect = makeDetector(context.sampleRate)
-  const smooth = smoother()
   source = context.createMediaStreamSource(stream)
   source.connect(analyser)
   timer = setInterval(() => {
     const now = performance.now()
     if (playing || now < mutedUntil) return
     analyser.getFloatTimeDomainData(buffer)
-    const hz = detect(buffer)
-    onPitch(hz ? smooth(hz, now) : null, now)
+    onPitch(detect(buffer), now)
   }, 33)
 }
 

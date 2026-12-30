@@ -19,9 +19,14 @@ export const frequency = (midi, a4 = 440) => a4 * 2 ** ((midi - 69) / 12)
 export const pitch = (hz, a4 = 440) => 69 + 12 * Math.log2(hz / a4)
 export const octave = midi => Math.floor(midi / 12) - 1
 export const noteName = midi => notes[mod(midi, 12)] + octave(midi)
-export const closest = (value, choices) => choices
-  ? choices.reduce((a, b) => Math.abs(value - a) <= Math.abs(value - b) ? a : b)
-  : Math.round(value)
+export function closest(value, choices, previous) {
+  const next = choices
+    ? choices.reduce((a, b) => Math.abs(value - a) <= Math.abs(value - b) ? a : b)
+    : Math.round(value)
+  const margin = choices ? 0.25 : 0.07
+  if (previous != null && Math.abs(value - previous) < Math.abs(value - next) + 2 * margin) return previous
+  return next
+}
 
 export function degree(midi, tonic) {
   const relative = midi - (60 + tonic)

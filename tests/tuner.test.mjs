@@ -14,7 +14,7 @@ function tone(hz, rate, harmonics = [1], decay = 0) {
 }
 
 function check(detector, hz, rate, harmonics, decay) {
-  const result = detector(tone(hz, rate, harmonics, decay))
+  const { hz: result } = detector(tone(hz, rate, harmonics, decay))
   const error = 1200 * Math.log2(result / hz)
   assert.ok(Math.abs(error) < 2, `${hz} Hz @ ${rate}: ${result} (${error} cents)`)
 }
@@ -40,24 +40,78 @@ test('bowed and plucked strings, decaying tones', () => {
 test('silence, constant offset, and noise', () => {
   const detect = makeDetector(48000)
   const buffer = new Float32Array(8192)
-  assert.equal(detect(buffer), null)
-  assert.equal(detect(buffer.fill(0.2)), null)
+  assert.equal(detect(buffer).hz, null)
+  assert.equal(detect(buffer.fill(0.2)).hz, null)
   let seed = 3
-  assert.equal(detect(buffer.map(() => (seed = (seed * 16807) % 2147483647) / 2147483647)), null)
+  assert.equal(detect(buffer.map(() => (seed = (seed * 16807) % 2147483647) / 2147483647)).hz, null)
 })
 
-test('outliers and new notes after a pause', () => {
+test('rejects attack outliers and subharmonics but follows deliberate string changes', () => {
   const filter = smoother()
-  assert.equal(filter(440, 0), 440)
-  assert.equal(filter(440, 33), 440)
-  assert.equal(filter(880, 66), 440)
-  assert.equal(filter(220, 99), 440)
-  assert.equal(filter(220, 132), 440)
-  assert.equal(filter(220, 165), 440)
-  assert.equal(filter(659, 198), 440)
-  assert.equal(filter(659, 231), 440)
-  assert.equal(filter(659, 264), 659)
-  assert.equal(filter(220, 500), 220)
+  let time = 0
+  const step = hz => filter({ hz, rms: 0.1 }, time += 33)
+  for (const hz of [420, 460, 440, 440]) assert.equal(step(hz), null)
+  assert.equal(step(440), 440)
+  for (const hz of [880, 220, 220, 220, 220, 659, 659]) assert.equal(step(hz), null)
+  assert.equal(step(659), 659)
+  for (let i = 0; i < 5; i++) step(196)
+  assert.equal(step(196), 196)
+})
+
+test('a fading 438 Hz pluck holds its pitch over a quiet 469 Hz background', () => {
+  const detect = makeDetector(48000), track = smoother()
+  const audio = new Float32Array(96000)
+  for (let i = 5760; i < audio.length; i++) {
+    const t = i / 48000 - 0.12
+    const wave = frequency => Math.sin(2 * Math.PI * frequency * t)
+    audio[i] = 0.31 * Math.exp(-5.8 * t) * (wave(438) + 0.4 * wave(876)) + 0.008 * wave(469)
+    if (t > 1.3) audio[i] += 0.048 * wave(294)
+  }
+  const readings = []
+  for (let ms = 132; ms < 2000; ms += 33) {
+    const frame = detect(audio.subarray(ms * 48 - 5040, ms * 48))
+    const hz = track(frame, ms)
+    if (hz) readings.push({ ms, hz })
+  }
+  assert.ok(readings[0].ms < 300)
+  assert.ok(readings.filter(r => r.ms < 1420).every(r => Math.abs(r.hz - 438) < 0.5))
+  assert.ok(!readings.some(r => r.ms > 700 && r.ms < 1420))
+  assert.ok(Math.abs(readings.at(-1).hz - 294) < 0.5)
+})
+
+test('small jitter is damped without hiding a real tuning adjustment', () => {
+  const track = smoother()
+  let now = 0
+  const step = hz => track({ hz, rms: 0.1 }, now += 33)
+  for (let i = 0; i < 5; i++) step(440)
+  for (let i = 0; i < 24; i++) assert.ok(Math.abs(step(i % 2 ? 442 : 438) - 440) < 0.5)
+  for (let i = 0; i < 12; i++) step(446)
+  assert.ok(Math.abs(step(446) - 446) < 0.4)
+})
+
+test('a weak subharmonic cannot replace a fading string even after a sustained tail', () => {
+  const filter = smoother()
+  for (let i = 0; i < 5; i++) filter({ hz: 294, rms: 0.035 }, i * 33)
+  for (let i = 5; i < 45; i++) assert.equal(filter({ hz: 58.7, rms: 0.011 }, i * 33), null)
+  for (let i = 45; i < 50; i++) filter({ hz: 443, rms: 0.025 }, i * 33)
+  assert.equal(filter({ hz: 443, rms: 0.025 }, 1650), 443)
+})
+
+test('free mode captures a short pluck before it fades', () => {
+  const filter = smoother(true)
+  assert.equal(filter({ hz: 664, rms: 0.08 }, 33), null)
+  assert.equal(filter({ hz: 664, rms: 0.04 }, 66), 664)
+  assert.equal(filter({ hz: null, rms: 0.001 }, 99), null)
+})
+
+test('automatic targets resist flickering around the midpoint', () => {
+  const strings = instruments.violin.strings
+  assert.equal(closest(65.55, strings, 62), 62)
+  assert.equal(closest(65.8, strings, 62), 69)
+  assert.equal(closest(65.45, strings, 69), 69)
+  assert.equal(closest(69.54, null, 69), 69)
+  assert.equal(closest(69.6, null, 69), 70)
+  assert.equal(closest(69.49, null, 70), 70)
 })
 
 test('ledger lines follow the note above and below the staff', () => {
