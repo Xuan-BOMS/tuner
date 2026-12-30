@@ -3,9 +3,10 @@ import { headstock } from './instruments.js'
 import { icon, formattedNote, dial, drawStaff, drawDegree } from './graphics.js'
 import { startInput, stopInput, playTone, stopTone } from './audio.js'
 import { smoother } from './pitch.js'
+import { explorer } from './explore.js'
 
 const $ = id => document.getElementById(id)
-const defaults = { instrument: 'violin', a4: 440, key: 0, clef: 'treble', staff: true, degree: true }
+const defaults = { instrument: 'violin', a4: 440, key: 0, clef: 'treble', staff: true, degree: true, sensitivity: 60 }
 function read(key, fallback) {
   try { return JSON.parse(localStorage.getItem(key)) ?? fallback }
   catch { return fallback }
@@ -21,8 +22,11 @@ const saveSettings = () => write('tingyin-settings', settings)
 const preset = () => instruments[settings.instrument]
 const displayedNote = value => !preset().strings && $('auto').checked ? target : Math.round(value)
 let target, measurement, snapshot, lastHeard, lastDrawing, noticeTimer
-let listening = false, playing = false, held = false
+let listening = false, playing = false, held = false, exploring = false, waiting = false
 let trackPitch
+let notationKey
+
+const explore = explorer(settings, saveSettings, drawNotation, openRecords)
 
 function notify(message) {
   clearTimeout(noticeTimer)
@@ -37,7 +41,22 @@ function openDialog(id, title) {
   $('modal').showModal()
 }
 
+function drawNotation(midi) {
+  const key = [midi, settings.clef, settings.key].join(',')
+  if (notationKey === key) return
+  notationKey = key
+  for (const id of ['staff', 'scale']) $(id).classList.toggle('notation-empty', midi == null)
+  if (midi == null) {
+    $('staff').innerHTML = $('scale').innerHTML = '<span>等待可辨识的频率</span>'
+    $('staff').setAttribute('aria-label', '暂无音高')
+    return
+  }
+  drawStaff($('staff'), midi, settings.clef)
+  drawDegree($('scale'), midi, settings.key)
+}
+
 function drawReading() {
+  if (exploring) return explore.render()
   const live = measurement != null && !playing
   const value = live ? pitch(measurement, settings.a4) : target
   const midi = displayedNote(value)
@@ -55,12 +74,11 @@ function drawReading() {
   const direction = centered ? '音准' : cents < 0 ? '偏低' : '偏高'
   const goal = midi !== target ? '目标 ' + noteName(target) + ' · ' : ''
   $('deviation').textContent = live ? `${goal}${direction}  ${offset > 0 ? '+' : ''}${offset} 音分` : '参考频率'
+  drawNotation(midi)
   const drawing = [midi, target, settings.key, settings.clef, settings.instrument].join(',')
   if (lastDrawing === drawing) return
   lastDrawing = drawing
   $('note').innerHTML = formattedNote(midi)
-  drawStaff($('staff'), midi, settings.clef)
-  drawDegree($('scale'), midi, settings.key)
   if (preset().strings) {
     const index = preset().strings.indexOf(target)
     Array.from($('strings').children).forEach((button, i) => {
@@ -172,27 +190,35 @@ $('play').onclick = async () => {
   }
 }
 
+function drawMicrophone() {
+  for (const id of ['mic', 'explore-mic']) {
+    $(id).innerHTML = icon(listening ? 'stop' : 'mic') + '<span>' +
+      (waiting ? '等待授权' : listening ? '关闭麦克风' : '开启麦克风') + '</span>'
+    $(id).classList.toggle('listening', listening)
+    $(id).disabled = waiting
+  }
+  explore.microphone(listening, waiting)
+}
+
 function disconnect() {
   stopInput()
   listening = false
-  $('mic').innerHTML = icon('mic') + '<span>开启麦克风</span>'
-  $('mic').classList.remove('listening')
+  drawMicrophone()
   resetReading()
 }
 
-$('mic').onclick = async () => {
+$('mic').onclick = $('explore-mic').onclick = async () => {
+  if (waiting) return
   if (listening) return disconnect()
   resetReading()
-  $('mic').disabled = true
-  $('mic').querySelector('span').textContent = '等待授权'
+  waiting = true
+  drawMicrophone()
   try {
     await startInput(receive, () => {
       disconnect()
       notify('麦克风已断开，请检查设备后重新开启。')
-    })
+    }, () => exploring, explore.receive)
     listening = true
-    $('mic').innerHTML = icon('stop') + '<span>关闭麦克风</span>'
-    $('mic').classList.add('listening')
     drawReading()
   } catch (error) {
     disconnect()
@@ -206,10 +232,24 @@ $('mic').onclick = async () => {
       ? '请使用支持麦克风的浏览器，通过 HTTPS 打开此页。'
       : '麦克风未能启动，请确认设备已连接并允许浏览器使用麦克风。'))
   } finally {
-    $('mic').disabled = false
+    waiting = false
+    drawMicrophone()
   }
 }
 window.addEventListener('pagehide', disconnect)
+
+function setMode(value) {
+  if (exploring === value) return
+  exploring = value
+  $('tune-mode').setAttribute('aria-pressed', !value)
+  $('explore-mode').setAttribute('aria-pressed', value)
+  $('tuner').hidden = $('presets').hidden = value
+  $('explore').hidden = !value
+  lastDrawing = null
+  resetReading()
+}
+$('tune-mode').onclick = () => setMode(false)
+$('explore-mode').onclick = () => setMode(true)
 
 $('instrument').onclick = () => {
   $('instruments').innerHTML = ['free', ...Object.keys(instruments).filter(id => id !== 'free')].map(id => {
@@ -265,10 +305,10 @@ $('key').onchange = e => {
 
 function drawLog() {
   $('log').replaceChildren()
-  records.forEach(({ label, hz, midi }, i) => {
+  records.forEach(({ label, hz, midi, peak }, i) => {
     const row = document.createElement('div')
     row.className = 'row'
-    row.innerHTML = `<span></span><b>${noteName(midi)}</b><small>${hz.toFixed(2)} Hz</small><button type="button" aria-label="删除记录">${icon('close')}</button>`
+    row.innerHTML = `<span></span><b>${peak ? '≈ ' : ''}${noteName(midi)}</b><small>${hz.toFixed(peak ? 1 : 2)} Hz</small><button type="button" aria-label="删除记录">${icon('close')}</button>`
     row.firstChild.textContent = label
     row.lastChild.onclick = () => {
       records.splice(i, 1)
@@ -279,14 +319,19 @@ function drawLog() {
   })
 }
 
-$('history').onclick = () => {
-  snapshot = !playing && measurement ? { hz: measurement, midi: displayedNote(pitch(measurement, settings.a4)) } : null
-  $('snapshot').textContent = snapshot ? `本次读数   ${noteName(snapshot.midi)}  ·  ${snapshot.hz.toFixed(2)} Hz`
+function openRecords(hz, midi, peak = false) {
+  snapshot = hz ? { hz, midi, peak } : null
+  $('snapshot').textContent = snapshot ? `${peak ? '最强频率   ≈ ' : '本次读数   '}${noteName(midi)}  ·  ${hz.toFixed(peak ? 1 : 2)} Hz`
+    : exploring ? '在曲线上选中一个读数，再点「标记频率」即可保存。'
     : '开启麦克风，测到音高后再打开这里，即可保存当次读数。'
   $('save').disabled = $('label').disabled = !snapshot
   $('label').value = ''
   drawLog()
   openDialog('records', '测音记录')
+}
+$('history').onclick = () => {
+  const hz = !playing && measurement
+  openRecords(hz, hz ? displayedNote(pitch(hz, settings.a4)) : null)
 }
 $('save-form').onsubmit = e => {
   e.preventDefault()

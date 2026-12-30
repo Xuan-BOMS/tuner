@@ -14,7 +14,10 @@ const paths = {
   minus: 'M5 12h14',
   plus: 'M5 12h14M12 5v14',
   check: 'm4 13 5 5L20 6',
-  stop: 'M6 6h12v12H6z'
+  stop: 'M6 6h12v12H6z',
+  wave: 'M2 12h4l3-8 4 16 3-10 2 2h4',
+  pause: 'M9 5v14m6-14v14',
+  resume: 'm9 5 11 7-11 7z'
 }
 
 export function icon(name) {

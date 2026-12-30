@@ -15,7 +15,7 @@ export function stopInput() {
   source = stream = null
 }
 
-export async function startInput(onPitch, onEnd) {
+export async function startInput(onPitch, onEnd, exploreMode, onSpectrum) {
   if (!navigator.mediaDevices?.getUserMedia) throw Error('unsupported')
   await init()
   stream = await navigator.mediaDevices.getUserMedia({
@@ -27,11 +27,22 @@ export async function startInput(onPitch, onEnd) {
   analyser.fftSize = Math.min(32768, 2 ** Math.ceil(Math.log2(context.sampleRate * 0.11)))
   const buffer = new Float32Array(analyser.fftSize)
   const detect = makeDetector(context.sampleRate)
+  const spectrum = context.createAnalyser()
+  spectrum.fftSize = context.sampleRate > 48000 ? 4096 : 2048
+  spectrum.smoothingTimeConstant = 0
+  const bins = new Float32Array(spectrum.frequencyBinCount)
+  const step = context.sampleRate / spectrum.fftSize
   source = context.createMediaStreamSource(stream)
   source.connect(analyser)
+  source.connect(spectrum)
   timer = setInterval(() => {
     const now = performance.now()
     if (playing || now < mutedUntil) return
+    if (exploreMode()) {
+      spectrum.getFloatFrequencyData(bins)
+      onSpectrum(bins, step, now)
+      return
+    }
     analyser.getFloatTimeDomainData(buffer)
     onPitch(detect(buffer), now)
   }, 33)

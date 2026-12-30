@@ -4,8 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#f5f4ef">
-  <meta name="description" content="用麦克风给小提琴、吉他等乐器调音，也可以测量任意单音的频率，查看五线谱和简谱。声音在本机处理。">
-  <title>听音 Tuner · 在线调音器</title>
+  <meta name="description" content="用麦克风给乐器调音，探索发箍、尺子等物品的声音，查看实时音高曲线和频谱。声音在本机处理。">
+  <title>听音 · 乐器调音与声音探索</title>
   <link rel="icon" href="./mark.svg" type="image/svg+xml">
   <link rel="stylesheet" href="./style.css">
   <script type="module" src="./app.js"></script>
@@ -13,6 +13,10 @@
 <body>
   <header class="shell topbar">
     <div class="brand"><img src="./mark.svg" width="40" height="40" alt=""><h1>听音</h1><span>TUNER</span></div>
+    <div class="mode-switch" role="group" aria-label="测音模式">
+      <button id="tune-mode" aria-pressed="true"><i data-icon="fork"></i>乐器调音</button>
+      <button id="explore-mode" aria-pressed="false"><i data-icon="wave"></i>声音探索</button>
+    </div>
     <nav aria-label="偏好和帮助">
       <button id="calibrate" class="nav-button" aria-label="调整 A4 标准音"><i data-icon="fork"></i><span>A4 = <b id="standard">440</b> Hz</span><i data-icon="down"></i></button>
       <button id="display" class="nav-button" aria-label="显示设置"><i data-icon="sliders"></i><span>显示设置</span></button>
@@ -52,7 +56,47 @@
       <div id="chromatic" hidden>
         <div class="row"><span>参考音</span><div class="stepper"><button id="lower" aria-label="降低一个八度"><i data-icon="minus"></i></button><span id="octave"></span><button id="higher" aria-label="升高一个八度"><i data-icon="plus"></i></button></div></div>
         <div id="notes"></div>
-        <p>弹响尺子或其他物品，音高稳定后可在「测音记录」里标记位置。</p>
+        <p>用于测量稳定的单音或锁定任意参考音。要查看短音或滑音，可切换到「声音探索」。</p>
+      </div>
+    </section>
+    <section id="explore" hidden aria-label="声音探索">
+      <div class="card explore-main">
+        <div class="row">
+          <div id="explore-state" class="status" role="status">麦克风未开启</div>
+          <button id="explore-log" class="text-button"><i data-icon="history"></i>测音记录</button>
+        </div>
+        <div class="explore-reading">
+          <div><span id="explore-hz">—</span><span class="explore-unit">Hz</span></div>
+          <div class="peak-caption"><span>最强频率</span><b id="explore-note" hidden></b></div>
+        </div>
+        <div class="chart-title row"><h2>音高变化</h2><span>最近 10 秒</span></div>
+        <div class="chart-frame">
+          <canvas id="trace" role="img" aria-label="最近十秒最强频率变化曲线"></canvas>
+          <p id="trace-empty">开启麦克风，然后滑动或轻弹物品</p>
+        </div>
+        <div id="scrub-row" class="row" hidden><label for="scrub">回看位置</label><input id="scrub" aria-label="选择回看的时间" type="range" min="0" max="1000"><output id="scrub-time">0.0 s</output></div>
+        <div class="explore-actions">
+          <button id="explore-mic" class="primary pill"><i data-icon="mic"></i><span>开启麦克风</span></button>
+          <button id="freeze" class="secondary pill" aria-pressed="false" disabled><i data-icon="pause"></i><span>暂停回看</span></button>
+          <button id="mark" class="secondary pill" disabled><i data-icon="plus"></i><span>标记频率</span></button>
+          <button id="clear-trace" class="text-button" disabled>清空曲线</button>
+        </div>
+      </div>
+      <div class="card explore-side">
+        <div class="chart-title row"><h2>频谱</h2><span>50 Hz – 12 kHz</span></div>
+        <canvas id="spectrum" role="img" aria-label="所选时刻的频谱，横轴为对数频率，纵轴为分贝"></canvas>
+        <table id="peaks">
+          <thead><tr><th>主要频率</th><th>近似音名</th><th>相对强度</th></tr></thead>
+          <tbody id="peak-list"></tbody>
+        </table>
+        <div class="sensitivity">
+          <div class="row"><label for="sensitivity">拾音灵敏度</label><output id="sensitivity-value" for="sensitivity">60%</output></div>
+          <input id="sensitivity" type="range" min="0" max="100" step="1" value="60">
+          <div class="sensitivity-presets" role="group" aria-label="灵敏度预设">
+            <button data-level="30">低</button><button data-level="60">标准</button><button data-level="90">高</button>
+          </div>
+          <p>测发箍或轻微摩擦声时，可将物品靠近麦克风，再试高灵敏度。</p>
+        </div>
       </div>
     </section>
     <section id="staff-card" class="card notation">
@@ -80,7 +124,7 @@
     <section id="options" hidden>
       <label class="row">五线谱<input type="checkbox" role="switch" id="show-staff"></label>
       <label class="row">简谱<input type="checkbox" role="switch" id="show-degree"></label>
-      <p>谱面会跟随实测音高。未拾音时，显示所选参考音。</p>
+      <p>调音模式显示实测音高或参考音。探索模式显示所选频率对应的近似音。</p>
     </section>
     <section id="tuning" hidden>
       <p>设置 A4 的频率，所有参考音将按十二平均律调整。</p>
@@ -101,11 +145,13 @@
       <h3>给小提琴调音</h3>
       <p>点击「开启麦克风」并允许浏览器使用麦克风。一次只拉或拨一根空弦。指针偏左时音偏低，偏右时音偏高，进入绿色区域表示音准在 ±3 音分内。</p>
       <p>自动选弦会跟随最近的空弦。也可点选弦锁定目标，再点「播放参考音」听 3 秒标准音。播放时暂停测音。相差较大时先确认弦号与八度，避免过度拧紧。</p>
-      <h3>给尺子测音</h3>
-      <p>点乐器名切换到「自由测音」。压住尺子一端，轻弹悬空端。停止发声后保留上次读数。点「测音记录」保存读数并标注长度。杂音或多个音同时响会影响结果。</p>
+      <h3>探索发箍和尺子的声音</h3>
+      <p>切换到「声音探索」，开启麦克风后滑动发箍或轻弹尺子。曲线显示最近 10 秒的最强频率。声音太轻时可调高灵敏度。</p>
+      <p>点击「暂停回看」，拖动时间滑块或点击曲线，查看那一刻的频谱。用「标记频率」保存读数，可填写滑动的位置或尺子的长度。</p>
+      <p>摩擦声可能有多个峰，也可能没有明显的峰。探索模式以最强频率映射音名和谱面，读数是近似值。</p>
       <h3>怎么看谱面</h3>
       <p>五线谱显示实际音高，可选高、中、低音谱号。8va / 8vb 表示高 / 低一个八度，15 和 22 分别表示两个和三个八度。简谱以所选调的第 4 组主音为 1，默认 1 = C4。上、下方每个点分别升、降一个八度。</p>
-      <p>100 音分等于一个半音。测音范围约 25–4500 Hz，实际取决于麦克风和环境。未开启麦克风时显示参考音。</p>
+      <p>100 音分等于一个半音。乐器调音范围约 25–4500 Hz。声音探索范围约 50 Hz–12 kHz。实际测量取决于麦克风和环境。</p>
     </section>
   </dialog>
   <div id="notice" role="alert" hidden></div>
